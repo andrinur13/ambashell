@@ -10,9 +10,29 @@ export interface Host {
   favorite: boolean;
   authMethod: AuthMethod;
   keyPath: string | null;
+  /** A key from the key store; takes precedence over keyPath. */
+  keyId: string | null;
   jumpHost: string | null;
   lastConnected: number | null;
   createdAt: number;
+}
+
+export interface SshKey {
+  id: string;
+  label: string;
+  path: string;
+  fingerprint: string;
+  keyType: string;
+  encrypted: boolean;
+  /** True when AmbaShell wrote the file and owns its lifetime. */
+  managed: boolean;
+  createdAt: number;
+}
+
+export interface KeyInfo {
+  fingerprint: string;
+  keyType: string;
+  encrypted: boolean;
 }
 
 export interface Group {
@@ -58,6 +78,8 @@ export interface Pane {
   kind: "ssh" | "local";
   /** Present when kind is "ssh"; drives reconnect without re-reading the host. */
   sshParams?: SshParams;
+  /** The saved key this session authenticates with, if any. */
+  keyId?: string | null;
 }
 
 export interface Tab {

@@ -102,6 +102,7 @@ export default function Terminal({
             cols,
             rows,
             pane.hostId,
+            pane.keyId ?? null,
           );
         }
         if (!disposed) statusRef.current("connected");

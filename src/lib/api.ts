@@ -1,12 +1,18 @@
 /** Typed wrappers over the Tauri command surface. One place, no stringly-typed calls. */
 import { invoke } from "@tauri-apps/api/core";
-import type { EnvInfo, Group, Host, ParsedHost, SshParams } from "./types";
+import type { EnvInfo, Group, Host, KeyInfo, ParsedHost, SshKey, SshParams } from "./types";
 
 export const api = {
   envInfo: () => invoke<EnvInfo>("env_info"),
 
-  openSsh: (id: string, params: SshParams, cols: number, rows: number, hostId: string | null) =>
-    invoke<void>("open_ssh", { id, params, cols, rows, hostId }),
+  openSsh: (
+    id: string,
+    params: SshParams,
+    cols: number,
+    rows: number,
+    hostId: string | null,
+    keyId: string | null,
+  ) => invoke<void>("open_ssh", { req: { id, params, cols, rows, hostId, keyId } }),
   openLocal: (id: string, cols: number, rows: number) =>
     invoke<void>("open_local", { id, cols, rows }),
   write: (id: string, data: string) => invoke<void>("write_session", { id, data }),
@@ -28,6 +34,20 @@ export const api = {
     invoke<void>("set_credential", { hostId, secret }),
   hasCredential: (hostId: string) => invoke<boolean>("has_credential", { hostId }),
   deleteCredential: (hostId: string) => invoke<void>("delete_credential", { hostId }),
+
+  listKeys: () => invoke<SshKey[]>("list_keys"),
+  inspectKey: (path: string) => invoke<KeyInfo>("inspect_key", { path }),
+  addKeyFromPath: (label: string, path: string) =>
+    invoke<SshKey>("add_key_from_path", { label, path }),
+  addKeyFromText: (label: string, pem: string) =>
+    invoke<SshKey>("add_key_from_text", { label, pem }),
+  renameKey: (id: string, label: string) => invoke<void>("rename_key", { id, label }),
+  deleteKey: (id: string) => invoke<void>("delete_key", { id }),
+  setKeyPassphrase: (id: string, passphrase: string) =>
+    invoke<void>("set_key_passphrase", { id, passphrase }),
+  hasKeyPassphrase: (id: string) => invoke<boolean>("has_key_passphrase", { id }),
+  deleteKeyPassphrase: (id: string) => invoke<void>("delete_key_passphrase", { id }),
+  discoverKeys: () => invoke<SshKey[]>("discover_keys"),
 
   getSettings: () => invoke<Record<string, unknown>>("get_settings"),
   setSetting: (key: string, value: unknown) => invoke<void>("set_setting", { key, value }),
