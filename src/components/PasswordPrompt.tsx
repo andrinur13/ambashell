@@ -22,6 +22,10 @@ export default function PasswordPrompt({ title, onSubmit, onCancel, canRemember 
           onSubmit(value, remember);
         }}
       >
+        <p className="text-[11px] leading-relaxed text-[var(--text-faint)]">
+          The remote session asked for this. AmbaShell passes it straight to that
+          session and never stores it unless you say so below.
+        </p>
         <Field label="Password or passphrase">
           <input
             autoFocus

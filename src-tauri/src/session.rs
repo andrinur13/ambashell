@@ -181,7 +181,10 @@ impl Sessions {
 
         let mut reader = pty.master.try_clone_reader().map_err(|e| anyhow!("{e}"))?;
         let writer = pty.master.take_writer().map_err(|e| anyhow!("{e}"))?;
-        let secret_sent = Arc::new(AtomicBool::new(secret.is_none()));
+        // Scanning runs regardless of whether a secret is stored: the prompt
+        // event is what tells the UI to ask, and a stored secret only changes
+        // who answers it.
+        let scanning = Arc::new(AtomicBool::new(true));
 
         self.0.lock().insert(
             id.clone(),
@@ -194,6 +197,7 @@ impl Sessions {
         );
 
         let app = app.clone();
+        let scanning = scanning.clone();
         std::thread::spawn(move || {
             use std::io::Read;
             let mut buf = [0u8; 8192];
@@ -203,11 +207,13 @@ impl Sessions {
                     Ok(0) => break,
                     Ok(n) => {
                         let chunk = &buf[..n];
-                        if !secret_sent.load(Ordering::Relaxed) {
+                        if scanning.load(Ordering::Relaxed) {
                             tail.push_str(&String::from_utf8_lossy(chunk).to_lowercase());
                             trim_tail(&mut tail);
                             if SECRET_PROMPTS.iter().any(|p| tail.contains(p)) {
-                                secret_sent.store(true, Ordering::Relaxed);
+                                // One prompt per session: stop scanning so later
+                                // terminal output cannot fake an auth request.
+                                scanning.store(false, Ordering::Relaxed);
                                 let _ = app.emit("pty://secret-wanted", id.clone());
                             }
                         }

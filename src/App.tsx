@@ -441,7 +441,16 @@ export default function App() {
                       settings={effectiveSettings}
                       active={tab.id === activeTabId && pane.id === tab.activePaneId}
                       onStatus={(status) => patchPane(pane.id, { status })}
-                      onSecretWanted={() => setSecretFor(pane)}
+                      onSecretWanted={() => {
+                        // A stored password is injected inside Rust and never
+                        // crosses IPC; prompt only when none was used.
+                        void api
+                          .sendSecret(pane.sessionId)
+                          .then((used) => {
+                            if (!used) setSecretFor(pane);
+                          })
+                          .catch(() => setSecretFor(pane));
+                      }}
                       onFocus={() =>
                         setTabs((prev) =>
                           prev.map((t) => (t.id === tab.id ? { ...t, activePaneId: pane.id } : t)),
@@ -539,7 +548,7 @@ export default function App() {
       )}
       {secretFor && (
         <PasswordPrompt
-          title={`Authenticate ${secretFor.title}`}
+          title={`${secretFor.title} is asking for a password`}
           canRemember={!!secretFor.hostId}
           onCancel={() => setSecretFor(null)}
           onSubmit={(secret, remember) => {
