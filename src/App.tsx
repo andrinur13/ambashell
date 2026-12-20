@@ -6,7 +6,9 @@ import Terminal from "./components/Terminal";
 import HostDialog from "./components/HostDialog";
 import SettingsPanel from "./components/SettingsPanel";
 import Palette, { type Command } from "./components/Palette";
+import NameDialog from "./components/NameDialog";
 import { Button, StatusDot } from "./components/ui";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { api, newId } from "./lib/api";
 import { matchAction } from "./lib/shortcuts";
 import { DEFAULT_SETTINGS, type EnvInfo, type Group, type Host, type Pane, type Settings, type Tab } from "./lib/types";
@@ -46,6 +48,7 @@ export default function App() {
   const [editing, setEditing] = useState<Host | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
+  const [namingGroup, setNamingGroup] = useState(false);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const activePane = activeTab?.panes.find((p) => p.id === activeTab.activePaneId) ?? null;
@@ -248,8 +251,17 @@ export default function App() {
 
   const removeHost = useCallback(
     (host: Host) => {
-      if (!window.confirm(`Delete “${host.name}” and any saved password for it?`)) return;
-      void api.deleteHost(host.id).then(reloadHosts).catch(() => {});
+      void (async () => {
+        const yes = await ask(`Delete “${host.name}” and any saved password for it?`, {
+          title: "Delete host",
+          kind: "warning",
+          okLabel: "Delete",
+          cancelLabel: "Cancel",
+        });
+        if (!yes) return;
+        await api.deleteHost(host.id).catch(() => {});
+        reloadHosts();
+      })();
     },
     [reloadHosts],
   );
@@ -263,19 +275,30 @@ export default function App() {
     [reloadHosts],
   );
 
-  const newGroup = useCallback(() => {
-    const name = window.prompt("Group name");
-    if (!name?.trim()) return;
-    void api
-      .saveGroup({ id: newId(), name: name.trim(), parentId: null, createdAt: 0 })
-      .then(reloadHosts)
-      .catch(() => {});
-  }, [reloadHosts]);
+  const createGroup = useCallback(
+    (name: string) => {
+      setNamingGroup(false);
+      void api
+        .saveGroup({ id: newId(), name, parentId: null, createdAt: 0 })
+        .then(reloadHosts)
+        .catch(() => {});
+    },
+    [reloadHosts],
+  );
 
   const removeGroup = useCallback(
     (group: Group) => {
-      if (!window.confirm(`Delete group “${group.name}”? Its hosts are kept.`)) return;
-      void api.deleteGroup(group.id).then(reloadHosts).catch(() => {});
+      void (async () => {
+        const yes = await ask(`Delete group “${group.name}”? Its hosts are kept.`, {
+          title: "Delete group",
+          kind: "warning",
+          okLabel: "Delete",
+          cancelLabel: "Cancel",
+        });
+        if (!yes) return;
+        await api.deleteGroup(group.id).catch(() => {});
+        reloadHosts();
+      })();
     },
     [reloadHosts],
   );
@@ -288,6 +311,7 @@ export default function App() {
         setShowPalette(false);
         setShowSettings(false);
         setEditing(null);
+        setNamingGroup(false);
         return;
       }
       const action = matchAction(e);
@@ -345,7 +369,7 @@ export default function App() {
       { id: "cmd:split", label: "Split terminal", run: splitActive },
       { id: "cmd:reconnect", label: "Reconnect active pane", run: reconnectActive },
       { id: "cmd:new-host", label: "New host…", run: () => setEditing(emptyHost()) },
-      { id: "cmd:new-group", label: "New group…", run: newGroup },
+      { id: "cmd:new-group", label: "New group…", run: () => setNamingGroup(true) },
       { id: "cmd:settings", label: "Settings", run: () => setShowSettings(true) },
       {
         id: "cmd:sidebar",
@@ -353,7 +377,7 @@ export default function App() {
         run: () => setSidebarOpen((v) => !v),
       },
     ],
-    [newLocalTab, splitActive, reconnectActive, newGroup, sidebarOpen],
+    [newLocalTab, splitActive, reconnectActive, sidebarOpen],
   );
 
   const activeHostIds = useMemo(
@@ -390,7 +414,7 @@ export default function App() {
                   onDelete={removeHost}
                   onToggleFavorite={toggleFavorite}
                   onNewHost={() => setEditing(emptyHost())}
-                  onNewGroup={newGroup}
+                  onNewGroup={() => setNamingGroup(true)}
                   onDeleteGroup={removeGroup}
                 />
               </div>
@@ -523,6 +547,14 @@ export default function App() {
           onChange={updateSetting}
           onClose={() => setShowSettings(false)}
           onHostsChanged={reloadHosts}
+        />
+      )}
+      {namingGroup && (
+        <NameDialog
+          title="New group"
+          label="Group name"
+          onSubmit={createGroup}
+          onCancel={() => setNamingGroup(false)}
         />
       )}
       {showPalette && (
