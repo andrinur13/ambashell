@@ -33,6 +33,7 @@ impl ParsedHost {
                 "agent".into()
             },
             key_path: self.key_path,
+            key_id: None,
             jump_host: self.jump_host,
             last_connected: None,
             created_at: now(),
