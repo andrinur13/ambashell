@@ -6,6 +6,10 @@ on:
 
 permissions:
   contents: write
+  # Signed provenance is what makes a checksum worth checking; a hash sitting
+  # next to the file it describes proves nothing on its own.
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -14,7 +18,9 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            target: universal-apple-darwin
+            # universal-apple-darwin is a lipo of two builds, not a rustup
+            # target: the runner is arm64, so only the Intel half is added.
+            target: x86_64-apple-darwin
             args: --target universal-apple-darwin
           - platform: ubuntu-latest
             args: ""
@@ -69,27 +75,48 @@ jobs:
             macOS builds are unsigned, so macOS will refuse to open them on a
             double-click. Right-click the app and choose Open, then confirm.
 
-            Verify a download against `SHA256SUMS` on this release.
+            Each platform publishes `SHA256SUMS-<platform>`, and every binary
+            carries build provenance you can check with:
+
+            ```
+            gh attestation verify <file> --repo ${{ github.repository }}
+            ```
           releaseDraft: false
           prerelease: true
           args: ${{ matrix.args }}
 
-      # Lets anyone check a download matches what this job produced.
+      # Artifact paths reach the shell through the environment, never spliced
+      # into the script text, so their contents cannot become commands.
+      - name: Collect artifact paths
+        id: artifacts
+        shell: bash
+        env:
+          ARTIFACT_PATHS: ${{ steps.tauri.outputs.artifactPaths }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/SHA256SUMS-$PLATFORM"
+          : > "$out"
+          # shasum ships on all three runners; sha256sum does not.
+          jq -r '.[]' <<< "$ARTIFACT_PATHS" | while read -r p; do
+            [ -f "$p" ] || continue
+            (cd "$(dirname "$p")" && shasum -a 256 "$(basename "$p")") >> "$out"
+          done
+          echo "sums=$out" >> "$GITHUB_OUTPUT"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: ${{ steps.artifacts.outputs.sums }}
+
       - name: Publish checksums
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
+          SUMS: ${{ steps.artifacts.outputs.sums }}
         run: |
           set -euo pipefail
-          paths=$(echo '${{ steps.tauri.outputs.artifactPaths }}' | tr -d '[]"' | tr ',' '\n')
-          : > "SHA256SUMS-${{ matrix.platform }}"
-          while read -r p; do
-            [ -f "$p" ] || continue
-            # shasum ships on all three runners; sha256sum does not.
-            (cd "$(dirname "$p")" && shasum -a 256 "$(basename "$p")") \
-              >> "$GITHUB_WORKSPACE/SHA256SUMS-${{ matrix.platform }}"
-          done <<< "$paths"
-          if [ -s "SHA256SUMS-${{ matrix.platform }}" ]; then
-            gh release upload "$TAG" "SHA256SUMS-${{ matrix.platform }}" --clobber
+          if [ -s "$SUMS" ]; then
+            gh release upload "$TAG" "$SUMS" --clobber
           fi
