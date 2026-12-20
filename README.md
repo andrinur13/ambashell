@@ -9,9 +9,15 @@ Built with Tauri 2, Rust, React and xterm.js. Not Electron.
 
 ## Features
 
+**SSH keys**
+- A key store: add a key from a file or paste it, and reuse it across hosts
+- Keys already in `~/.ssh` are offered for one-click adding
+- A passphrase is entered once per key, checked against the key before it is saved, and typed into the session for you
+- Fingerprint and key type shown for every key
+
 **Terminal**
 - Real interactive SSH sessions over your system's OpenSSH
-- Password, private key and SSH agent authentication
+- Password, private key and SSH agent authentication, with passwords and passphrases optionally saved
 - Multiple tabs and split panes, each an independent session
 - Terminal resizing, scrollback, full ANSI color and Unicode 11
 - Connection status, reconnect, disconnect
@@ -93,13 +99,15 @@ cd src-tauri && cargo test     # Rust unit tests
 | --- | --- |
 | Hosts, groups, settings | `~/Library/Application Support/com.ambashell.app/ambashell.db` |
 | Passwords | OS keychain, keyed by host id |
+| Key passphrases | OS keychain, keyed by key id |
+| Pasted keys | `~/Library/Application Support/com.ambashell.app/keys/`, mode 0600 |
 | SSH keys, `known_hosts` | Your existing `~/.ssh`, untouched |
 
 ## Roadmap
 
 SFTP file manager · port forwarding · command snippets · workspace layouts ·
-SSH key management · serial console · encrypted backups · optional self-hosted
-sync · auto-updates · plugin system.
+serial console · encrypted backups · optional self-hosted sync · auto-updates ·
+plugin system.
 
 ## Contributing
 
