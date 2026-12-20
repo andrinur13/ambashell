@@ -1,16 +1,26 @@
 import { useEffect, useState } from "react";
+import { KeyRound } from "lucide-react";
 import { Button, Field, inputClass, Modal } from "./ui";
 import { api } from "../lib/api";
-import type { AuthMethod, Group, Host } from "../lib/types";
+import type { AuthMethod, Group, Host, SshKey } from "../lib/types";
 
 interface Props {
   host: Host;
   groups: Group[];
+  keys: SshKey[];
   onClose: () => void;
   onSaved: (host: Host) => void;
+  onManageKeys: () => void;
 }
 
-export default function HostDialog({ host, groups, onClose, onSaved }: Props) {
+export default function HostDialog({
+  host,
+  groups,
+  keys,
+  onClose,
+  onSaved,
+  onManageKeys,
+}: Props) {
   const [draft, setDraft] = useState<Host>(host);
   const [secret, setSecret] = useState("");
   const [hasStored, setHasStored] = useState(false);
@@ -19,6 +29,8 @@ export default function HostDialog({ host, groups, onClose, onSaved }: Props) {
   useEffect(() => {
     void api.hasCredential(host.id).then(setHasStored).catch(() => {});
   }, [host.id]);
+
+  const selectedKey = keys.find((k) => k.id === draft.keyId) ?? null;
 
   const set = <K extends keyof Host>(key: K, value: Host[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
@@ -32,8 +44,8 @@ export default function HostDialog({ host, groups, onClose, onSaved }: Props) {
       setError("Hostname and username cannot contain spaces.");
       return;
     }
-    if (draft.authMethod === "key" && !draft.keyPath?.trim()) {
-      setError("Key authentication needs a private key path.");
+    if (draft.authMethod === "key" && !draft.keyId) {
+      setError("Choose a key, or add one first.");
       return;
     }
     const clean: Host = {
@@ -42,7 +54,8 @@ export default function HostDialog({ host, groups, onClose, onSaved }: Props) {
       hostname: draft.hostname.trim(),
       username: draft.username.trim(),
       port: Number(draft.port) || 22,
-      keyPath: draft.authMethod === "key" ? (draft.keyPath?.trim() ?? null) : null,
+      keyPath: null,
+      keyId: draft.authMethod === "key" ? draft.keyId : null,
       jumpHost: draft.jumpHost?.trim() || null,
     };
     try {
@@ -129,26 +142,61 @@ export default function HostDialog({ host, groups, onClose, onSaved }: Props) {
         </div>
 
         {draft.authMethod === "key" && (
-          <Field label="Private key path">
-            <input
-              className={inputClass}
-              value={draft.keyPath ?? ""}
-              placeholder="~/.ssh/id_ed25519"
-              onChange={(e) => set("keyPath", e.target.value)}
-            />
-          </Field>
+          <div className="space-y-1.5">
+            <Field label="Private key">
+              <div className="flex gap-2">
+                <select
+                  className={inputClass}
+                  value={draft.keyId ?? ""}
+                  onChange={(e) => set("keyId", e.target.value || null)}
+                >
+                  <option value="">Choose a key…</option>
+                  {keys.map((k) => (
+                    <option key={k.id} value={k.id}>
+                      {k.label}
+                      {k.keyType && ` · ${k.keyType}`}
+                    </option>
+                  ))}
+                </select>
+                <Button onClick={onManageKeys} title="Manage SSH keys">
+                  <KeyRound size={13} />
+                  {keys.length ? "Manage" : "Add key"}
+                </Button>
+              </div>
+            </Field>
+            {selectedKey && (
+              <p className="font-mono text-[10.5px] text-[var(--text-faint)]">
+                {selectedKey.fingerprint || selectedKey.path}
+                {selectedKey.encrypted && " · passphrase-protected"}
+              </p>
+            )}
+            {!keys.length && (
+              <p className="text-[11px] text-[var(--text-faint)]">
+                No keys saved yet. Add one and its passphrase is entered once, for every host that
+                uses it.
+              </p>
+            )}
+          </div>
         )}
 
         {draft.authMethod === "password" && (
-          <Field label={hasStored ? "Password (stored in keychain)" : "Password"}>
-            <input
-              className={inputClass}
-              type="password"
-              value={secret}
-              placeholder={hasStored ? "•••••••• saved — type to replace" : "Stored in your OS keychain"}
-              onChange={(e) => setSecret(e.target.value)}
-            />
-          </Field>
+          <div className="space-y-1.5">
+            <Field label="Password">
+              <input
+                className={inputClass}
+                type="password"
+                value={secret}
+                autoComplete="off"
+                placeholder={hasStored ? "Saved — type to replace" : "Stored in your OS keychain"}
+                onChange={(e) => setSecret(e.target.value)}
+              />
+            </Field>
+            <p className="text-[11px] leading-relaxed text-[var(--text-faint)]">
+              {hasStored
+                ? "Saved in your OS keychain and typed in for you when this host asks."
+                : "Leave empty to be asked by the terminal each time you connect."}
+            </p>
+          </div>
         )}
 
         <Field label="Jump host (optional)">

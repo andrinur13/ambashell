@@ -12,6 +12,7 @@ interface Props {
   onChange: <K extends keyof Settings>(key: K, value: Settings[K]) => void;
   onClose: () => void;
   onHostsChanged: () => void;
+  onManageKeys: () => void;
 }
 
 const FONT_CHOICES = [
@@ -28,6 +29,7 @@ export default function SettingsPanel({
   onChange,
   onClose,
   onHostsChanged,
+  onManageKeys,
 }: Props) {
   const [message, setMessage] = useState<string | null>(null);
 
@@ -156,6 +158,7 @@ export default function SettingsPanel({
           <div className="space-y-2">
             <h3 className="text-[11px] uppercase tracking-wide text-[var(--text-faint)]">Data</h3>
             <div className="flex flex-wrap gap-2">
+              <Button onClick={onManageKeys}>SSH keys</Button>
               <Button onClick={() => void importConfig()}>Import ~/.ssh/config</Button>
               <Button onClick={() => void exportData()}>Export data</Button>
               <Button onClick={() => void importData()}>Import data</Button>

@@ -7,11 +7,21 @@ import HostDialog from "./components/HostDialog";
 import SettingsPanel from "./components/SettingsPanel";
 import Palette, { type Command } from "./components/Palette";
 import NameDialog from "./components/NameDialog";
+import KeyManager from "./components/KeyManager";
 import { Button, StatusDot } from "./components/ui";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api, newId } from "./lib/api";
 import { matchAction } from "./lib/shortcuts";
-import { DEFAULT_SETTINGS, type EnvInfo, type Group, type Host, type Pane, type Settings, type Tab } from "./lib/types";
+import {
+  DEFAULT_SETTINGS,
+  type EnvInfo,
+  type Group,
+  type Host,
+  type Pane,
+  type Settings,
+  type SshKey,
+  type Tab,
+} from "./lib/types";
 
 const SIDEBAR_MIN = 190;
 const SIDEBAR_MAX = 420;
@@ -26,6 +36,7 @@ const emptyHost = (): Host => ({
   favorite: false,
   authMethod: "agent",
   keyPath: null,
+  keyId: null,
   jumpHost: null,
   lastConnected: null,
   createdAt: 0,
@@ -34,6 +45,7 @@ const emptyHost = (): Host => ({
 export default function App() {
   const [hosts, setHosts] = useState<Host[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
+  const [keys, setKeys] = useState<SshKey[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [env, setEnv] = useState<EnvInfo | null>(null);
 
@@ -49,6 +61,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [namingGroup, setNamingGroup] = useState(false);
+  const [showKeys, setShowKeys] = useState(false);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const activePane = activeTab?.panes.find((p) => p.id === activeTab.activePaneId) ?? null;
@@ -58,6 +71,7 @@ export default function App() {
   const reloadHosts = useCallback(() => {
     void api.listHosts().then(setHosts).catch(() => {});
     void api.listGroups().then(setGroups).catch(() => {});
+    void api.listKeys().then(setKeys).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -151,6 +165,7 @@ export default function App() {
           jumpHost: host.jumpHost,
           authMethod: host.authMethod,
         },
+        keyId: host.keyId,
       };
       addPane(pane, mode);
       void api.touchHost(host.id).then(reloadHosts).catch(() => {});
@@ -312,6 +327,7 @@ export default function App() {
         setShowSettings(false);
         setEditing(null);
         setNamingGroup(false);
+        setShowKeys(false);
         return;
       }
       const action = matchAction(e);
@@ -370,6 +386,7 @@ export default function App() {
       { id: "cmd:reconnect", label: "Reconnect active pane", run: reconnectActive },
       { id: "cmd:new-host", label: "New host…", run: () => setEditing(emptyHost()) },
       { id: "cmd:new-group", label: "New group…", run: () => setNamingGroup(true) },
+      { id: "cmd:keys", label: "SSH keys…", run: () => setShowKeys(true) },
       { id: "cmd:settings", label: "Settings", run: () => setShowSettings(true) },
       {
         id: "cmd:sidebar",
@@ -536,10 +553,13 @@ export default function App() {
         <HostDialog
           host={editing}
           groups={groups}
+          keys={keys}
           onClose={() => setEditing(null)}
           onSaved={saveHostAndClose}
+          onManageKeys={() => setShowKeys(true)}
         />
       )}
+      {showKeys && <KeyManager onClose={() => setShowKeys(false)} onChanged={reloadHosts} />}
       {showSettings && (
         <SettingsPanel
           settings={settings}
@@ -547,6 +567,7 @@ export default function App() {
           onChange={updateSetting}
           onClose={() => setShowSettings(false)}
           onHostsChanged={reloadHosts}
+          onManageKeys={() => setShowKeys(true)}
         />
       )}
       {namingGroup && (
