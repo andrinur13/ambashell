@@ -22,6 +22,9 @@ pub struct Host {
     pub auth_method: String,
     #[serde(default)]
     pub key_path: Option<String>,
+    /// A saved key from the key store; takes precedence over `key_path`.
+    #[serde(default)]
+    pub key_id: Option<String>,
     /// OpenSSH `-J` jump specification, e.g. `user@bastion:22`.
     #[serde(default)]
     pub jump_host: Option<String>,
@@ -79,6 +82,16 @@ impl Db {
                 last_connected INTEGER,
                 created_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS ssh_keys (
+                id TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                path TEXT NOT NULL,
+                fingerprint TEXT NOT NULL DEFAULT '',
+                key_type TEXT NOT NULL DEFAULT '',
+                encrypted INTEGER NOT NULL DEFAULT 0,
+                managed INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -87,6 +100,13 @@ impl Db {
             CREATE INDEX IF NOT EXISTS hosts_recent ON hosts(last_connected DESC);
             "#,
         )?;
+        // Older databases have hosts but no key column.
+        if !column_exists(&conn, "hosts", "key_id")? {
+            conn.execute(
+                "ALTER TABLE hosts ADD COLUMN key_id TEXT REFERENCES ssh_keys(id) ON DELETE SET NULL",
+                [],
+            )?;
+        }
         Ok(Db(Mutex::new(conn)))
     }
 
@@ -94,7 +114,8 @@ impl Db {
         let conn = self.0.lock();
         let mut stmt = conn.prepare(
             "SELECT id, name, hostname, username, port, group_id, favorite, auth_method, \
-             key_path, jump_host, last_connected, created_at FROM hosts ORDER BY name COLLATE NOCASE",
+             key_path, jump_host, last_connected, created_at, key_id \
+             FROM hosts ORDER BY name COLLATE NOCASE",
         )?;
         let rows = stmt
             .query_map([], |r| {
@@ -111,6 +132,7 @@ impl Db {
                     jump_host: r.get(9)?,
                     last_connected: r.get(10)?,
                     created_at: r.get(11)?,
+                    key_id: r.get(12)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -121,10 +143,10 @@ impl Db {
         let conn = self.0.lock();
         conn.execute(
             "INSERT INTO hosts (id, name, hostname, username, port, group_id, favorite, \
-             auth_method, key_path, jump_host, last_connected, created_at) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) \
+             auth_method, key_path, jump_host, last_connected, created_at, key_id) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13) \
              ON CONFLICT(id) DO UPDATE SET name=?2, hostname=?3, username=?4, port=?5, \
-             group_id=?6, favorite=?7, auth_method=?8, key_path=?9, jump_host=?10",
+             group_id=?6, favorite=?7, auth_method=?8, key_path=?9, jump_host=?10, key_id=?13",
             params![
                 h.id,
                 h.name,
@@ -142,6 +164,7 @@ impl Db {
                 } else {
                     h.created_at
                 },
+                h.key_id,
             ],
         )?;
         Ok(())
@@ -229,9 +252,131 @@ impl Db {
     }
 }
 
+fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, String>(1)? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Exercises the real statements against a real database. A unit test on
+    /// the structs alone cannot catch a placeholder count that no longer
+    /// matches its parameter list.
+    fn memory_db() -> Db {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE groups (id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                parent_id TEXT, created_at INTEGER NOT NULL);
+             CREATE TABLE ssh_keys (id TEXT PRIMARY KEY, label TEXT NOT NULL, path TEXT NOT NULL,
+                fingerprint TEXT NOT NULL DEFAULT '', key_type TEXT NOT NULL DEFAULT '',
+                encrypted INTEGER NOT NULL DEFAULT 0, managed INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL);
+             CREATE TABLE hosts (id TEXT PRIMARY KEY, name TEXT NOT NULL, hostname TEXT NOT NULL,
+                username TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 22, group_id TEXT,
+                favorite INTEGER NOT NULL DEFAULT 0, auth_method TEXT NOT NULL DEFAULT 'agent',
+                key_path TEXT, jump_host TEXT, last_connected INTEGER,
+                created_at INTEGER NOT NULL, key_id TEXT);
+             CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+        )
+        .unwrap();
+        Db(Mutex::new(conn))
+    }
+
+    fn host(id: &str) -> Host {
+        Host {
+            id: id.into(),
+            name: "Prod".into(),
+            hostname: "10.0.0.5".into(),
+            username: "deploy".into(),
+            port: 2222,
+            group_id: None,
+            favorite: true,
+            auth_method: "key".into(),
+            key_path: None,
+            key_id: Some("key-1".into()),
+            jump_host: Some("me@bastion".into()),
+            last_connected: None,
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn saves_and_reads_back_every_host_field() {
+        let db = memory_db();
+        db.save_host(&host("h1")).expect("insert");
+
+        let stored = db.hosts().unwrap();
+        assert_eq!(stored.len(), 1);
+        let h = &stored[0];
+        assert_eq!(h.port, 2222);
+        assert!(h.favorite);
+        assert_eq!(h.key_id.as_deref(), Some("key-1"));
+        assert_eq!(h.jump_host.as_deref(), Some("me@bastion"));
+        assert!(h.created_at > 0, "created_at should be filled in");
+
+        // Updating an existing host must not duplicate it or lose the key.
+        let mut edited = host("h1");
+        edited.name = "Renamed".into();
+        edited.key_id = Some("key-2".into());
+        db.save_host(&edited).expect("update");
+        let stored = db.hosts().unwrap();
+        assert_eq!(stored.len(), 1, "conflict should update, not insert");
+        assert_eq!(stored[0].name, "Renamed");
+        assert_eq!(stored[0].key_id.as_deref(), Some("key-2"));
+
+        db.delete_host("h1").unwrap();
+        assert!(db.hosts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn saves_and_reads_back_keys() {
+        let db = memory_db();
+        let key = crate::keys::SshKey {
+            id: "k1".into(),
+            label: "Deploy key".into(),
+            path: "/home/me/.ssh/id_ed25519".into(),
+            fingerprint: "SHA256:abc".into(),
+            key_type: "ED25519".into(),
+            encrypted: true,
+            managed: false,
+            created_at: 0,
+        };
+        db.save_key(&key).unwrap();
+
+        let found = db.key("k1").unwrap().expect("key is stored");
+        assert_eq!(found.label, "Deploy key");
+        assert!(found.encrypted);
+        assert!(!found.managed);
+        assert!(found.created_at > 0);
+
+        db.delete_key("k1").unwrap();
+        assert!(db.key("k1").unwrap().is_none());
+    }
+
+    #[test]
+    fn settings_round_trip_as_json() {
+        let db = memory_db();
+        db.set_setting("fontSize", &serde_json::json!(14)).unwrap();
+        db.set_setting("theme", &serde_json::json!("dark")).unwrap();
+        db.set_setting("fontSize", &serde_json::json!(16)).unwrap();
+
+        let s = db.settings().unwrap();
+        assert_eq!(s.get("fontSize").unwrap(), &serde_json::json!(16));
+        assert_eq!(s.get("theme").unwrap(), &serde_json::json!("dark"));
+    }
 }
