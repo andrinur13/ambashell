@@ -76,8 +76,9 @@ macOS artifacts land in `src-tauri/target/release/bundle/`:
 - `macos/AmbaShell.app`
 - `dmg/AmbaShell_<version>_<arch>.dmg`
 
-The bundle is unsigned. On first launch macOS will warn; right-click the app and
-choose Open, or run `xattr -dr com.apple.quarantine /Applications/AmbaShell.app`.
+The bundle is unsigned, so macOS refuses to open it on a double-click.
+Right-click the app and choose Open, then confirm. Downloads from a release
+can be checked against the `SHA256SUMS` files published alongside them.
 
 ## Tests
 

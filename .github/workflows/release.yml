@@ -22,7 +22,11 @@ jobs:
             args: ""
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      # Third-party actions are pinned to a commit, not a tag: a tag can be
+      # moved to point at other code, and this job publishes what people run.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Install Linux dependencies
         if: matrix.platform == 'ubuntu-latest'
@@ -31,26 +35,29 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
             librsvg2-dev patchelf libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
 
-      - uses: swatinem/rust-cache@v2
+      # Read-only: a released binary is never built from a cache this job wrote.
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
+          save-if: false
 
       - run: npm ci
 
-      # The tag is what users download, so it is built from verified sources.
+      # A tag is what people download, so it is built from verified sources.
       - name: Verify before building
         run: npm run check
 
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
+        id: tauri
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -59,9 +66,30 @@ jobs:
           releaseBody: |
             Download the build for your platform below.
 
-            macOS builds are unsigned: macOS will warn on first launch.
-            Right-click the app and choose Open, or run
-            `xattr -dr com.apple.quarantine /Applications/AmbaShell.app`.
+            macOS builds are unsigned, so macOS will refuse to open them on a
+            double-click. Right-click the app and choose Open, then confirm.
+
+            Verify a download against `SHA256SUMS` on this release.
           releaseDraft: false
           prerelease: true
           args: ${{ matrix.args }}
+
+      # Lets anyone check a download matches what this job produced.
+      - name: Publish checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          paths=$(echo '${{ steps.tauri.outputs.artifactPaths }}' | tr -d '[]"' | tr ',' '\n')
+          : > "SHA256SUMS-${{ matrix.platform }}"
+          while read -r p; do
+            [ -f "$p" ] || continue
+            # shasum ships on all three runners; sha256sum does not.
+            (cd "$(dirname "$p")" && shasum -a 256 "$(basename "$p")") \
+              >> "$GITHUB_WORKSPACE/SHA256SUMS-${{ matrix.platform }}"
+          done <<< "$paths"
+          if [ -s "SHA256SUMS-${{ matrix.platform }}" ]; then
+            gh release upload "$TAG" "SHA256SUMS-${{ matrix.platform }}" --clobber
+          fi
