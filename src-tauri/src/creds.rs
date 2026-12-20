@@ -5,6 +5,13 @@ use keyring::Entry;
 
 const SERVICE: &str = "com.ambashell.app";
 
+/// Keychain account for a key's passphrase. Namespaced so it cannot collide
+/// with a host's password, and keyed by the key rather than by the host, so
+/// one entry serves every host that uses that key.
+pub fn key_entry(key_id: &str) -> String {
+    format!("key:{key_id}")
+}
+
 fn entry(host_id: &str) -> Result<Entry> {
     Entry::new(SERVICE, host_id).context("keychain unavailable")
 }
