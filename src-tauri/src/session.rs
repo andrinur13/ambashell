@@ -61,8 +61,14 @@ pub struct SshParams {
     pub auth_method: String,
 }
 
+/// A value is unusable as an `ssh` argument if it is empty, carries whitespace
+/// or a NUL, or could be read as an option. Every user-supplied argument goes
+/// through this, so none of them can smuggle in `-oProxyCommand=...`.
+fn bad(s: &str) -> bool {
+    s.is_empty() || s.starts_with('-') || s.contains(|c: char| c.is_whitespace() || c == '\0')
+}
+
 fn validate(params: &SshParams) -> Result<()> {
-    let bad = |s: &str| s.is_empty() || s.contains(|c: char| c.is_whitespace() || c == '\0');
     if bad(&params.hostname) {
         return Err(anyhow!("invalid hostname"));
     }
@@ -77,8 +83,10 @@ fn validate(params: &SshParams) -> Result<()> {
     {
         return Err(anyhow!("invalid jump host"));
     }
-    if params.hostname.starts_with('-') || params.username.starts_with('-') {
-        return Err(anyhow!("hostname and username must not start with '-'"));
+    if let Some(k) = &params.key_path
+        && bad(k)
+    {
+        return Err(anyhow!("invalid key path"));
     }
     Ok(())
 }
@@ -299,6 +307,36 @@ mod tests {
         bad_port.port = 0;
         assert!(ssh_command(&bad_port).is_err());
     }
+
+    #[test]
+    fn rejects_option_lookalikes_in_jump_host_and_key_path() {
+        // -J and -i take their value as a separate argv entry, so a value that
+        // starts with '-' would be parsed by ssh as another option.
+        let mut jump = p("host", "me");
+        jump.jump_host = Some("-oProxyCommand=touch /tmp/pwned".into());
+        assert!(
+            ssh_command(&jump).is_err(),
+            "jump host option smuggling must be rejected"
+        );
+
+        let mut jump_ws = p("host", "me");
+        jump_ws.jump_host = Some("bastion -oProxyCommand=evil".into());
+        assert!(ssh_command(&jump_ws).is_err());
+
+        let mut key = p("host", "me");
+        key.auth_method = "key".into();
+        key.key_path = Some("-oProxyCommand=touch /tmp/pwned".into());
+        assert!(
+            ssh_command(&key).is_err(),
+            "key path option smuggling must be rejected"
+        );
+
+        // A legitimate jump host still works.
+        let mut ok = p("host", "me");
+        ok.jump_host = Some("me@bastion:22".into());
+        assert!(ssh_command(&ok).is_ok());
+    }
+
 
     #[test]
     fn builds_expected_argv() {
