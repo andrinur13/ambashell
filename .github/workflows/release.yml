@@ -75,8 +75,8 @@ jobs:
             macOS builds are unsigned, so macOS will refuse to open them on a
             double-click. Right-click the app and choose Open, then confirm.
 
-            Each platform publishes `SHA256SUMS-<platform>`, and every binary
-            carries build provenance you can check with:
+            Each platform publishes `SHA256SUMS-<platform>`. To check a
+            download came from this repository's build:
 
             ```
             gh attestation verify <file> --repo ${{ github.repository }}
@@ -87,7 +87,7 @@ jobs:
 
       # Artifact paths reach the shell through the environment, never spliced
       # into the script text, so their contents cannot become commands.
-      - name: Collect artifact paths
+      - name: Hash the built artifacts
         id: artifacts
         shell: bash
         env:
@@ -97,17 +97,38 @@ jobs:
           set -euo pipefail
           out="$GITHUB_WORKSPACE/SHA256SUMS-$PLATFORM"
           : > "$out"
-          # shasum ships on all three runners; sha256sum does not.
-          jq -r '.[]' <<< "$ARTIFACT_PATHS" | while read -r p; do
-            [ -f "$p" ] || continue
-            (cd "$(dirname "$p")" && shasum -a 256 "$(basename "$p")") >> "$out"
-          done
-          echo "sums=$out" >> "$GITHUB_OUTPUT"
+          files="$RUNNER_TEMP/subjects.txt"
+          : > "$files"
 
+          count=$(jq -r 'length' <<< "$ARTIFACT_PATHS")
+          [ "$count" -gt 0 ] || { echo "tauri-action reported no artifacts"; exit 1; }
+
+          # The Windows runner reports D:\a\... paths, which bash cannot stat.
+          while read -r p; do
+            p=${p//\\//}
+            [ -f "$p" ] || { echo "artifact not found: $p"; exit 1; }
+            # shasum ships on all three runners; sha256sum does not.
+            (cd "$(dirname "$p")" && shasum -a 256 "$(basename "$p")") >> "$out"
+            printf '%s\n' "$p" >> "$files"
+          done < <(jq -r '.[]' <<< "$ARTIFACT_PATHS")
+
+          # A silently empty manifest would make the release unverifiable.
+          [ -s "$out" ] || { echo "no checksums produced"; exit 1; }
+          echo "sums=$out" >> "$GITHUB_OUTPUT"
+          {
+            echo "subjects<<SUBJECTS_EOF"
+            cat "$files"
+            echo "SUBJECTS_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      # Attest the binaries themselves, so `gh attestation verify` works on
+      # what people actually download, not only on the manifest.
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
-          subject-path: ${{ steps.artifacts.outputs.sums }}
+          subject-path: |
+            ${{ steps.artifacts.outputs.subjects }}
+            ${{ steps.artifacts.outputs.sums }}
 
       - name: Publish checksums
         shell: bash
@@ -117,6 +138,4 @@ jobs:
           SUMS: ${{ steps.artifacts.outputs.sums }}
         run: |
           set -euo pipefail
-          if [ -s "$SUMS" ]; then
-            gh release upload "$TAG" "$SUMS" --clobber
-          fi
+          gh release upload "$TAG" "$SUMS" --clobber
