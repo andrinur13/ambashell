@@ -1,0 +1,108 @@
+# AmbaShell
+
+**Your servers. Your terminal. Your control.**
+
+A fast, lightweight, open-source SSH client. Local-first, privacy-focused, free.
+No accounts, no subscriptions, no telemetry.
+
+Built with Tauri 2, Rust, React and xterm.js. Not Electron.
+
+## Features
+
+**Terminal**
+- Real interactive SSH sessions over your system's OpenSSH
+- Password, private key and SSH agent authentication
+- Multiple tabs and split panes, each an independent session
+- Terminal resizing, scrollback, full ANSI color and Unicode 11
+- Connection status, reconnect, disconnect
+
+**Hosts**
+- Create, edit, duplicate, delete saved hosts
+- Groups, favorites, recent connections, search
+- Quick connect from the command palette
+- Import from `~/.ssh/config`
+- Jump hosts via OpenSSH `ProxyJump`
+
+**Settings**
+- Dark, light and system themes
+- Terminal fonts, sizes and color schemes
+- Configurable scrollback
+- Local data export and import
+
+## Security
+
+- Passwords live in the macOS Keychain / Windows Credential Manager / Linux Secret Service. Never in SQLite, never in a file, never in the frontend.
+- SSH arguments are passed as argv entries. Nothing is interpolated into a shell command line.
+- Host key verification follows OpenSSH defaults and your `known_hosts`. AmbaShell never disables it.
+- Tauri permissions are restricted to what the app actually uses.
+- No external backend, no telemetry, no network calls except your own SSH connections.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Cmd/Ctrl + K` | Command palette / quick connect |
+| `Cmd/Ctrl + T` | New terminal tab |
+| `Cmd/Ctrl + W` | Close active tab |
+| `Cmd/Ctrl + D` | Split terminal |
+| `Cmd/Ctrl + Shift + F` | Search hosts |
+| `Cmd/Ctrl + ,` | Settings |
+| `Cmd/Ctrl + Shift + [` / `]` | Previous / next tab |
+
+Everything else goes to the terminal untouched.
+
+## Requirements
+
+- Node.js 20+
+- Rust 1.80+ (stable)
+- macOS 11+ with Xcode Command Line Tools, or the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform
+- `ssh` on your `PATH` (shipped with macOS and most Linux distributions; on Windows install the OpenSSH client)
+
+## Development
+
+```bash
+npm install
+npm run tauri dev
+```
+
+## Build
+
+```bash
+npm run tauri build
+```
+
+macOS artifacts land in `src-tauri/target/release/bundle/`:
+- `macos/AmbaShell.app`
+- `dmg/AmbaShell_<version>_<arch>.dmg`
+
+The bundle is unsigned. On first launch macOS will warn; right-click the app and
+choose Open, or run `xattr -dr com.apple.quarantine /Applications/AmbaShell.app`.
+
+## Tests
+
+```bash
+npm test                       # frontend unit tests
+cd src-tauri && cargo test     # Rust unit tests
+```
+
+## Where your data lives
+
+| What | Where |
+| --- | --- |
+| Hosts, groups, settings | `~/Library/Application Support/com.ambashell.app/ambashell.db` |
+| Passwords | OS keychain, keyed by host id |
+| SSH keys, `known_hosts` | Your existing `~/.ssh`, untouched |
+
+## Roadmap
+
+SFTP file manager · port forwarding · command snippets · workspace layouts ·
+SSH key management · serial console · encrypted backups · optional self-hosted
+sync · auto-updates · plugin system.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
