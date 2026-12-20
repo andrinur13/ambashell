@@ -15,7 +15,6 @@ interface Props {
   active: boolean;
   /** Called when the pane's session ends or fails to start. */
   onStatus: (status: Pane["status"], detail?: string) => void;
-  onSecretWanted: () => void;
   onFocus: () => void;
 }
 
@@ -26,16 +25,13 @@ export default function Terminal({
   settings,
   active,
   onStatus,
-  onSecretWanted,
   onFocus,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const statusRef = useRef(onStatus);
-  const secretRef = useRef(onSecretWanted);
   statusRef.current = onStatus;
-  secretRef.current = onSecretWanted;
 
   // Create the terminal and its session exactly once.
   useEffect(() => {
@@ -78,7 +74,6 @@ export default function Terminal({
         statusRef.current("disconnected");
         term.write("\r\n\x1b[38;5;245m[session ended]\x1b[0m\r\n");
       },
-      onSecretWanted: () => secretRef.current(),
     });
 
     const onData = term.onData((data) => {

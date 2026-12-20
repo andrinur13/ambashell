@@ -35,7 +35,8 @@ src-tauri/src/
 
 ## Rules that aren't negotiable
 
-- **No plaintext secrets.** Passwords go to the OS keychain and nowhere else. They never reach SQLite, logs, exports or frontend state that outlives the prompt.
+- **No plaintext secrets.** Passwords go to the OS keychain and nowhere else. They never reach SQLite, logs, exports or the frontend at all — the backend types them into the PTY itself.
+- **Never trust terminal output.** Everything after authentication is written by the remote host. Don't let it trigger an action that releases a secret; `ends_with_prompt` and `AUTH_WINDOW` in `session.rs` exist for this reason.
 - **No shell interpolation.** SSH arguments are separate argv entries. If you need a new `ssh` option, add it as its own `cmd.arg(...)`.
 - **Host key verification stays on.** Never add `StrictHostKeyChecking=no` or a custom `UserKnownHostsFile` default.
 - **Minimum Tauri permissions.** Adding a capability needs a reason in the PR description.

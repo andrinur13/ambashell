@@ -10,7 +10,6 @@ export const api = {
   openLocal: (id: string, cols: number, rows: number) =>
     invoke<void>("open_local", { id, cols, rows }),
   write: (id: string, data: string) => invoke<void>("write_session", { id, data }),
-  sendSecret: (id: string) => invoke<boolean>("send_secret", { id }),
   resize: (id: string, cols: number, rows: number) =>
     invoke<void>("resize_session", { id, cols, rows }),
   close: (id: string) => invoke<void>("close_session", { id }),

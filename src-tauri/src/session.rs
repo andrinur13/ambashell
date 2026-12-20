@@ -13,14 +13,41 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 /// Prompt fragments OpenSSH writes to the TTY when it wants a secret.
 const SECRET_PROMPTS: [&str; 3] = ["password:", "passphrase for key", "password for "];
 
+/// How long after spawn a stored password may still be injected.
+///
+/// OpenSSH asks within moments of connecting. Later than this, the remote side
+/// owns the terminal and anything resembling a prompt is its own output, so
+/// the secret is dropped and the user types into the terminal instead.
+const AUTH_WINDOW: Duration = Duration::from_secs(60);
+
 /// How much recent output the prompt scanner keeps, in bytes.
 const TAIL_BYTES: usize = 512;
+
+/// True when `tail` ends in a password prompt that ssh is waiting on.
+///
+/// A real prompt is the last thing written and ends in a colon, because ssh
+/// emits it and blocks with no newline after:
+///
+/// ```text
+/// deploy@example.com's password:
+/// Enter passphrase for key '/home/me/.ssh/id_ed25519':
+/// ```
+///
+/// Only the final line is considered. Matching anywhere in the window would
+/// let a login banner or a MOTD pass itself off as a prompt. This narrows who
+/// can trigger an injection but cannot by itself prove the local ssh client
+/// wrote the line, which is why `AUTH_WINDOW` bounds it in time as well.
+fn ends_with_prompt(tail: &str) -> bool {
+    let end = tail.trim_end_matches([' ', '\r', '\n', '\t']);
+    let last_line = end.rsplit(['\n', '\r']).next().unwrap_or(end);
+    last_line.ends_with(':') && SECRET_PROMPTS.iter().any(|p| last_line.contains(p))
+}
 
 /// Keeps the last `TAIL_BYTES` of output, cutting on a char boundary.
 /// Cutting at a raw byte offset panics on multi-byte output such as a
@@ -36,12 +63,14 @@ fn trim_tail(tail: &mut String) {
     *tail = tail.split_off(cut);
 }
 
+/// Shared so the reader thread can answer an authentication prompt without
+/// racing the user's own keystrokes.
+type SharedWriter = Arc<Mutex<Box<dyn Write + Send>>>;
+
 pub struct Session {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    writer: SharedWriter,
     child: Box<dyn Child + Send + Sync>,
-    /// Pending secret, injected once when the child asks for it.
-    pending_secret: Option<String>,
 }
 
 #[derive(Default)]
@@ -180,41 +209,49 @@ impl Sessions {
         drop(pty.slave);
 
         let mut reader = pty.master.try_clone_reader().map_err(|e| anyhow!("{e}"))?;
-        let writer = pty.master.take_writer().map_err(|e| anyhow!("{e}"))?;
-        // Scanning runs regardless of whether a secret is stored: the prompt
-        // event is what tells the UI to ask, and a stored secret only changes
-        // who answers it.
-        let scanning = Arc::new(AtomicBool::new(true));
+        let writer: SharedWriter = Arc::new(Mutex::new(
+            pty.master.take_writer().map_err(|e| anyhow!("{e}"))?,
+        ));
 
         self.0.lock().insert(
             id.clone(),
             Session {
                 master: pty.master,
-                writer,
+                writer: writer.clone(),
                 child,
-                pending_secret: secret,
             },
         );
 
         let app = app.clone();
-        let scanning = scanning.clone();
         std::thread::spawn(move || {
             use std::io::Read;
             let mut buf = [0u8; 8192];
             let mut tail = String::new();
+            // Held only until it is typed or the window closes; without a
+            // stored password there is nothing to scan for at all.
+            let mut pending = secret;
+            let started = Instant::now();
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
                         let chunk = &buf[..n];
-                        if scanning.load(Ordering::Relaxed) {
-                            tail.push_str(&String::from_utf8_lossy(chunk).to_lowercase());
-                            trim_tail(&mut tail);
-                            if SECRET_PROMPTS.iter().any(|p| tail.contains(p)) {
-                                // One prompt per session: stop scanning so later
-                                // terminal output cannot fake an auth request.
-                                scanning.store(false, Ordering::Relaxed);
-                                let _ = app.emit("pty://secret-wanted", id.clone());
+                        if pending.is_some() {
+                            if started.elapsed() > AUTH_WINDOW {
+                                pending = None;
+                                tail.clear();
+                            } else {
+                                tail.push_str(&String::from_utf8_lossy(chunk).to_lowercase());
+                                trim_tail(&mut tail);
+                                if ends_with_prompt(&tail)
+                                    && let Some(s) = pending.take()
+                                {
+                                    let mut w = writer.lock();
+                                    let _ = w.write_all(s.as_bytes());
+                                    let _ = w.write_all(b"\n");
+                                    let _ = w.flush();
+                                    tail.clear();
+                                }
                             }
                         }
                         let _ = app.emit(
@@ -240,24 +277,12 @@ impl Sessions {
     }
 
     pub fn write(&self, id: &str, data: &str) -> Result<()> {
-        let mut map = self.0.lock();
-        let s = map.get_mut(id).context("no such session")?;
-        s.writer.write_all(data.as_bytes())?;
-        s.writer.flush()?;
+        let map = self.0.lock();
+        let s = map.get(id).context("no such session")?;
+        let mut w = s.writer.lock();
+        w.write_all(data.as_bytes())?;
+        w.flush()?;
         Ok(())
-    }
-
-    /// Writes the session's stored secret into the PTY, exactly once.
-    pub fn send_secret(&self, id: &str) -> Result<bool> {
-        let mut map = self.0.lock();
-        let s = map.get_mut(id).context("no such session")?;
-        let Some(secret) = s.pending_secret.take() else {
-            return Ok(false);
-        };
-        s.writer.write_all(secret.as_bytes())?;
-        s.writer.write_all(b"\n")?;
-        s.writer.flush()?;
-        Ok(true)
     }
 
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<()> {
@@ -355,6 +380,31 @@ mod tests {
         let mut ok = p("host", "me");
         ok.jump_host = Some("me@bastion:22".into());
         assert!(ssh_command(&ok).is_ok());
+    }
+
+    #[test]
+    fn only_a_trailing_prompt_counts() {
+        // What ssh actually writes while waiting.
+        assert!(ends_with_prompt("deploy@example.com's password:"));
+        assert!(ends_with_prompt(
+            "enter passphrase for key '/home/me/.ssh/id_ed25519':"
+        ));
+        assert!(ends_with_prompt("password: "));
+        assert!(ends_with_prompt("password:\r\n"));
+        assert!(ends_with_prompt("connecting...\r\nme@host's password:"));
+
+        // Remote output that merely mentions a prompt must not qualify: the
+        // server controls every byte after login, so a banner, a MOTD or a
+        // crafted command could otherwise harvest the stored password.
+        assert!(!ends_with_prompt(
+            "last login: tue; reset your password: see wiki"
+        ));
+        assert!(!ends_with_prompt(
+            "password: incorrect, try again\nbash-5.2$ "
+        ));
+        assert!(!ends_with_prompt("echo password: | tee /tmp/x\n$ "));
+        assert!(!ends_with_prompt(""));
+        assert!(!ends_with_prompt("$ "));
     }
 
     #[test]

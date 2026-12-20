@@ -32,6 +32,7 @@ Built with Tauri 2, Rust, React and xterm.js. Not Electron.
 ## Security
 
 - Passwords live in the macOS Keychain / Windows Credential Manager / Linux Secret Service. Never in SQLite, never in a file, never in the frontend.
+- A stored password is typed into the session by the Rust backend, only in answer to a prompt the SSH client is waiting on, and only within the first minute of connecting. After that the window closes: the remote side controls the terminal from then on, so output that looks like a prompt no longer qualifies. If no password is stored, AmbaShell does not scan output at all — `ssh` asks in the terminal and you answer there.
 - SSH arguments are passed as argv entries. Nothing is interpolated into a shell command line.
 - Host key verification follows OpenSSH defaults and your `known_hosts`. AmbaShell never disables it.
 - Tauri permissions are restricted to what the app actually uses.

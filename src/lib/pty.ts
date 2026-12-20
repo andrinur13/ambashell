@@ -7,7 +7,6 @@ type VoidHandler = () => void;
 
 const output = new Map<string, OutputHandler>();
 const exits = new Map<string, VoidHandler>();
-const secretWanted = new Map<string, VoidHandler>();
 
 let started: Promise<void> | null = null;
 
@@ -27,23 +26,18 @@ export function startPtyBus(): Promise<void> {
     await listen<{ id: string }>("pty://exit", (e) => {
       exits.get(e.payload.id)?.();
     });
-    await listen<string>("pty://secret-wanted", (e) => {
-      secretWanted.get(e.payload)?.();
-    });
   })();
   return started;
 }
 
 export function subscribe(
   id: string,
-  handlers: { onOutput: OutputHandler; onExit: VoidHandler; onSecretWanted: VoidHandler },
+  handlers: { onOutput: OutputHandler; onExit: VoidHandler },
 ) {
   output.set(id, handlers.onOutput);
   exits.set(id, handlers.onExit);
-  secretWanted.set(id, handlers.onSecretWanted);
   return () => {
     output.delete(id);
     exits.delete(id);
-    secretWanted.delete(id);
   };
 }

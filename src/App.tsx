@@ -6,7 +6,6 @@ import Terminal from "./components/Terminal";
 import HostDialog from "./components/HostDialog";
 import SettingsPanel from "./components/SettingsPanel";
 import Palette, { type Command } from "./components/Palette";
-import PasswordPrompt from "./components/PasswordPrompt";
 import { Button, StatusDot } from "./components/ui";
 import { api, newId } from "./lib/api";
 import { matchAction } from "./lib/shortcuts";
@@ -47,7 +46,6 @@ export default function App() {
   const [editing, setEditing] = useState<Host | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
-  const [secretFor, setSecretFor] = useState<Pane | null>(null);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const activePane = activeTab?.panes.find((p) => p.id === activeTab.activePaneId) ?? null;
@@ -290,7 +288,6 @@ export default function App() {
         setShowPalette(false);
         setShowSettings(false);
         setEditing(null);
-        setSecretFor(null);
         return;
       }
       const action = matchAction(e);
@@ -441,16 +438,6 @@ export default function App() {
                       settings={effectiveSettings}
                       active={tab.id === activeTabId && pane.id === tab.activePaneId}
                       onStatus={(status) => patchPane(pane.id, { status })}
-                      onSecretWanted={() => {
-                        // A stored password is injected inside Rust and never
-                        // crosses IPC; prompt only when none was used.
-                        void api
-                          .sendSecret(pane.sessionId)
-                          .then((used) => {
-                            if (!used) setSecretFor(pane);
-                          })
-                          .catch(() => setSecretFor(pane));
-                      }}
                       onFocus={() =>
                         setTabs((prev) =>
                           prev.map((t) => (t.id === tab.id ? { ...t, activePaneId: pane.id } : t)),
@@ -544,21 +531,6 @@ export default function App() {
           commands={commands}
           onConnect={(h) => connect(h)}
           onClose={() => setShowPalette(false)}
-        />
-      )}
-      {secretFor && (
-        <PasswordPrompt
-          title={`${secretFor.title} is asking for a password`}
-          canRemember={!!secretFor.hostId}
-          onCancel={() => setSecretFor(null)}
-          onSubmit={(secret, remember) => {
-            const pane = secretFor;
-            setSecretFor(null);
-            void api.write(pane.sessionId, `${secret}\n`).catch(() => {});
-            if (remember && pane.hostId) {
-              void api.setCredential(pane.hostId, secret).catch(() => {});
-            }
-          }}
         />
       )}
     </div>

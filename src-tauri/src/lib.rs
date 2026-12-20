@@ -90,11 +90,6 @@ fn write_session(sessions: State<Sessions>, id: String, data: String) -> R<()> {
 }
 
 #[tauri::command]
-fn send_secret(sessions: State<Sessions>, id: String) -> R<bool> {
-    e(sessions.send_secret(&id))
-}
-
-#[tauri::command]
 fn resize_session(sessions: State<Sessions>, id: String, cols: u16, rows: u16) -> R<()> {
     e(sessions.resize(&id, cols.max(2), rows.max(2)))
 }
@@ -276,7 +271,6 @@ pub fn run() {
             open_ssh,
             open_local,
             write_session,
-            send_secret,
             resize_session,
             close_session,
             session_alive,
