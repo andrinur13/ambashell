@@ -85,44 +85,45 @@ jobs:
           prerelease: true
           args: ${{ matrix.args }}
 
-      # Artifact paths reach the shell through the environment, never spliced
-      # into the script text, so their contents cannot become commands.
+      # tauri-action reports a mix of files and bundle directories, in the
+      # host's own path syntax, so the built files are located directly
+      # instead. One rule works on all three runners.
       - name: Hash the built artifacts
         id: artifacts
         shell: bash
         env:
-          ARTIFACT_PATHS: ${{ steps.tauri.outputs.artifactPaths }}
           PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
           out="$GITHUB_WORKSPACE/SHA256SUMS-$PLATFORM"
+          subjects="$RUNNER_TEMP/subjects.txt"
           : > "$out"
-          files="$RUNNER_TEMP/subjects.txt"
-          : > "$files"
+          : > "$subjects"
 
-          count=$(jq -r 'length' <<< "$ARTIFACT_PATHS")
-          [ "$count" -gt 0 ] || { echo "tauri-action reported no artifacts"; exit 1; }
+          # -type f skips AmbaShell.app, which is a directory.
+          find src-tauri/target -type f -path '*/release/bundle/*' \
+            \( -name '*.dmg' -o -name '*.exe' -o -name '*.msi' \
+               -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \
+               -o -name '*.tar.gz' \) | sort > "$subjects"
 
-          # The Windows runner reports D:\a\... paths, which bash cannot stat.
+          [ -s "$subjects" ] || { echo "no release artifacts were built"; exit 1; }
+
           while read -r p; do
-            p=${p//\\//}
-            [ -f "$p" ] || { echo "artifact not found: $p"; exit 1; }
             # shasum ships on all three runners; sha256sum does not.
-            (cd "$(dirname "$p")" && shasum -a 256 "$(basename "$p")") >> "$out"
-            printf '%s\n' "$p" >> "$files"
-          done < <(jq -r '.[]' <<< "$ARTIFACT_PATHS")
+            ( cd "$(dirname "$p")" && shasum -a 256 "$(basename "$p")" ) >> "$out"
+          done < "$subjects"
 
           # A silently empty manifest would make the release unverifiable.
           [ -s "$out" ] || { echo "no checksums produced"; exit 1; }
+          cat "$out"
+
           echo "sums=$out" >> "$GITHUB_OUTPUT"
           {
             echo "subjects<<SUBJECTS_EOF"
-            cat "$files"
+            cat "$subjects"
             echo "SUBJECTS_EOF"
           } >> "$GITHUB_OUTPUT"
 
-      # Attest the binaries themselves, so `gh attestation verify` works on
-      # what people actually download, not only on the manifest.
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
