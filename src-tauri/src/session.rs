@@ -19,7 +19,7 @@ use tauri::{AppHandle, Emitter};
 /// Prompt fragments OpenSSH writes to the TTY when it wants a secret.
 const SECRET_PROMPTS: [&str; 3] = ["password:", "passphrase for key", "password for "];
 
-/// How long after spawn a stored password may still be injected.
+/// How long after spawn a stored secret may still be injected.
 ///
 /// OpenSSH asks within moments of connecting. Later than this, the remote side
 /// owns the terminal and anything resembling a prompt is its own output, so
@@ -29,7 +29,7 @@ const AUTH_WINDOW: Duration = Duration::from_secs(60);
 /// How much recent output the prompt scanner keeps, in bytes.
 const TAIL_BYTES: usize = 512;
 
-/// True when `tail` ends in a password prompt that ssh is waiting on.
+/// True when `tail` ends in a password or passphrase prompt ssh is waiting on.
 ///
 /// A real prompt is the last thing written and ends in a colon, because ssh
 /// emits it and blocks with no newline after:
