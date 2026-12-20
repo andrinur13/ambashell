@@ -147,8 +147,11 @@ Host staging
         assert_eq!(prod.username, "deploy");
         assert_eq!(prod.port, 2222);
         assert_eq!(prod.jump_host.as_deref(), Some("me@bastion"));
-        assert!(prod.key_path.as_deref().unwrap().ends_with("/.ssh/id_prod"));
-        assert!(!prod.key_path.as_deref().unwrap().starts_with('~'));
+        // The separator is platform-specific once the tilde is expanded.
+        let key = prod.key_path.as_deref().unwrap();
+        assert!(key.ends_with("id_prod"), "unexpected key path: {key}");
+        assert!(key.contains(".ssh"), "unexpected key path: {key}");
+        assert!(!key.starts_with('~'), "tilde was not expanded: {key}");
         // Defaults fill in for a bare entry.
         assert_eq!(hosts[1].hostname, "staging.example.com");
         assert_eq!(hosts[1].port, 22);

@@ -1,6 +1,11 @@
 //! Exercises the real PTY path end to end: spawns a process on a real pty,
 //! writes to it, reads its output back, resizes it, and kills it.
 //! No Tauri app and no network needed.
+//!
+//! Unix-only: these drive /bin/sh and stty. The PTY layer itself is
+//! cross-platform, and the argument and prompt rules are covered by the unit
+//! tests in session.rs, which do run everywhere.
+#![cfg(unix)]
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use std::io::{Read, Write};
