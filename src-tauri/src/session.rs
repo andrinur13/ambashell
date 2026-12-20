@@ -19,6 +19,23 @@ use tauri::{AppHandle, Emitter};
 /// Prompt fragments OpenSSH writes to the TTY when it wants a secret.
 const SECRET_PROMPTS: [&str; 3] = ["password:", "passphrase for key", "password for "];
 
+/// How much recent output the prompt scanner keeps, in bytes.
+const TAIL_BYTES: usize = 512;
+
+/// Keeps the last `TAIL_BYTES` of output, cutting on a char boundary.
+/// Cutting at a raw byte offset panics on multi-byte output such as a
+/// localized login banner.
+fn trim_tail(tail: &mut String) {
+    if tail.len() <= TAIL_BYTES {
+        return;
+    }
+    let target = tail.len() - TAIL_BYTES;
+    let cut = (target..=tail.len())
+        .find(|i| tail.is_char_boundary(*i))
+        .unwrap_or(tail.len());
+    *tail = tail.split_off(cut);
+}
+
 pub struct Session {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
@@ -188,10 +205,7 @@ impl Sessions {
                         let chunk = &buf[..n];
                         if !secret_sent.load(Ordering::Relaxed) {
                             tail.push_str(&String::from_utf8_lossy(chunk).to_lowercase());
-                            if tail.len() > 512 {
-                                let cut = tail.len() - 512;
-                                tail = tail.split_off(cut);
-                            }
+                            trim_tail(&mut tail);
                             if SECRET_PROMPTS.iter().any(|p| tail.contains(p)) {
                                 secret_sent.store(true, Ordering::Relaxed);
                                 let _ = app.emit("pty://secret-wanted", id.clone());
@@ -337,6 +351,27 @@ mod tests {
         assert!(ssh_command(&ok).is_ok());
     }
 
+    #[test]
+    fn trim_tail_survives_multibyte_output() {
+        // A localized banner is multi-byte; cutting at a raw byte offset
+        // would land mid-character and panic the reader thread.
+        for chars in [200usize, 201, 202, 300] {
+            let mut tail = "日".repeat(chars);
+            trim_tail(&mut tail);
+            assert!(tail.len() <= TAIL_BYTES + 3);
+        }
+        let mut mixed = format!("{}{}", "✓".repeat(300), "password:");
+        trim_tail(&mut mixed);
+        assert!(
+            mixed.ends_with("password:"),
+            "the prompt must survive trimming"
+        );
+
+        // Short input is left alone.
+        let mut short = String::from("password:");
+        trim_tail(&mut short);
+        assert_eq!(short, "password:");
+    }
 
     #[test]
     fn builds_expected_argv() {
