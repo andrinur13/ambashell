@@ -107,11 +107,19 @@ pub struct SshParams {
     pub auth_method: String,
 }
 
-/// A value is unusable as an `ssh` argument if it is empty, carries whitespace
-/// or a NUL, or could be read as an option. Every user-supplied argument goes
-/// through this, so none of them can smuggle in `-oProxyCommand=...`.
+/// A hostname, username or jump spec is unusable if it is empty, carries
+/// whitespace or a NUL, or could be read as an option. None of these ever
+/// legitimately contain a space, so the strict rule costs nothing.
 fn bad(s: &str) -> bool {
     s.is_empty() || s.starts_with('-') || s.contains(|c: char| c.is_whitespace() || c == '\0')
+}
+
+/// A file path is different: it is passed as its own argv entry, never through
+/// a shell, so a space in it is harmless and common — "Application Support"
+/// alone makes every macOS app-managed key contain one. Only an
+/// option-lookalike or an embedded NUL is rejected.
+fn bad_path(s: &str) -> bool {
+    s.is_empty() || s.starts_with('-') || s.contains('\0')
 }
 
 fn validate(params: &SshParams) -> Result<()> {
@@ -130,7 +138,7 @@ fn validate(params: &SshParams) -> Result<()> {
         return Err(anyhow!("invalid jump host"));
     }
     if let Some(k) = &params.key_path
-        && bad(k)
+        && bad_path(k)
     {
         return Err(anyhow!("invalid key path"));
     }
@@ -405,6 +413,40 @@ mod tests {
         assert!(!ends_with_prompt("echo password: | tee /tmp/x\n$ "));
         assert!(!ends_with_prompt(""));
         assert!(!ends_with_prompt("$ "));
+    }
+
+    #[test]
+    fn accepts_key_paths_containing_spaces() {
+        // A key AmbaShell manages lives under "Application Support", so every
+        // managed key has a space in its path. The path is its own argv entry
+        // and never reaches a shell, so a space is harmless.
+        let mut params = p("example.com", "deploy");
+        params.auth_method = "key".into();
+        params.key_path =
+            Some("/Users/me/Library/Application Support/com.ambashell.app/keys/My_Key".into());
+        let cmd = ssh_command(&params).expect("a path with spaces must be accepted");
+        let argv: Vec<String> = cmd
+            .get_argv()
+            .iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect();
+        let i = argv.iter().position(|a| a == "-i").expect("-i present");
+        assert_eq!(
+            argv[i + 1],
+            params.key_path.clone().unwrap(),
+            "path passed intact"
+        );
+
+        // An option lookalike is still refused, space or no space.
+        let mut evil = p("example.com", "deploy");
+        evil.auth_method = "key".into();
+        evil.key_path = Some("-oProxyCommand=touch /tmp/pwned".into());
+        assert!(ssh_command(&evil).is_err());
+
+        // Hostnames and usernames keep the strict rule: a space there is
+        // never legitimate and would be a second argument to ssh.
+        assert!(ssh_command(&p("exa mple.com", "me")).is_err());
+        assert!(ssh_command(&p("example.com", "de ploy")).is_err());
     }
 
     #[test]
