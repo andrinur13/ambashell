@@ -88,10 +88,12 @@ export default function Sidebar({
         e.dataTransfer.setData("text/ambashell-host", host.id);
         e.dataTransfer.effectAllowed = "move";
       }}
-      onDoubleClick={() => onConnect(host)}
       className="group flex cursor-default items-center gap-2 rounded-md px-2 py-1 hover:bg-[var(--surface-raised)]"
     >
       <StatusDot status={activeHostIds.has(host.id) ? "connected" : "idle"} />
+      {/* One connect per activation. The row used to carry onDoubleClick as
+          well, and a double click fires click, click, dblclick — so one
+          impatient double click opened three SSH sessions. */}
       <button
         onClick={() => onConnect(host)}
         className="min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded"
