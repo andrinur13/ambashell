@@ -4,11 +4,11 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  Folder,
   FolderPlus,
   Pencil,
   Plus,
   Search,
-  Server,
   Star,
   Trash2,
 } from "lucide-react";
@@ -30,6 +30,8 @@ interface Props {
   onNewHost: () => void;
   onNewGroup: () => void;
   onDeleteGroup: (group: Group) => void;
+  /** Moves a host into a folder, or out of one when groupId is null. */
+  onMoveToGroup: (host: Host, groupId: string | null) => void;
 }
 
 export default function Sidebar({
@@ -47,8 +49,10 @@ export default function Sidebar({
   onNewHost,
   onNewGroup,
   onDeleteGroup,
+  onMoveToGroup,
 }: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [dragOver, setDragOver] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -79,8 +83,13 @@ export default function Sidebar({
   const row = (host: Host) => (
     <div
       key={host.id}
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData("text/ambashell-host", host.id);
+        e.dataTransfer.effectAllowed = "move";
+      }}
       onDoubleClick={() => onConnect(host)}
-      className="group flex items-center gap-2 rounded-md px-2 py-1 hover:bg-[var(--surface-raised)]"
+      className="group flex cursor-default items-center gap-2 rounded-md px-2 py-1 hover:bg-[var(--surface-raised)]"
     >
       <StatusDot status={activeHostIds.has(host.id) ? "connected" : "idle"} />
       <button
@@ -125,11 +134,40 @@ export default function Sidebar({
     icon: React.ReactNode,
     items: Host[],
     extra?: React.ReactNode,
+    /** When set, dropping a host here files it into this group. */
+    dropTarget?: string | null,
   ) => {
-    if (!items.length && !extra) return null;
+    // A folder stays visible while empty, so there is somewhere to drop into.
+    if (!items.length && dropTarget === undefined) return null;
     const isOpen = !collapsed.has(id);
+    const droppable = dropTarget !== undefined;
     return (
-      <div key={id} className="mb-1">
+      <div
+        key={id}
+        className={`mb-1 rounded-md ${dragOver === id ? "bg-[var(--accent)]/10 ring-1 ring-[var(--accent)]/40" : ""}`}
+        onDragOver={
+          droppable
+            ? (e) => {
+                if (!e.dataTransfer.types.includes("text/ambashell-host")) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                setDragOver(id);
+              }
+            : undefined
+        }
+        onDragLeave={droppable ? () => setDragOver((v) => (v === id ? null : v)) : undefined}
+        onDrop={
+          droppable
+            ? (e) => {
+                e.preventDefault();
+                setDragOver(null);
+                const hostId = e.dataTransfer.getData("text/ambashell-host");
+                const host = hosts.find((h) => h.id === hostId);
+                if (host && host.groupId !== dropTarget) onMoveToGroup(host, dropTarget);
+              }
+            : undefined
+        }
+      >
         <div className="group flex items-center gap-1">
           <button
             onClick={() => toggle(id)}
@@ -179,7 +217,7 @@ export default function Sidebar({
           section(
             g.id,
             g.name,
-            <Server size={12} />,
+            <Folder size={12} />,
             filtered.filter((h) => h.groupId === g.id),
             <Button
               onClick={() => onDeleteGroup(g)}
@@ -189,9 +227,40 @@ export default function Sidebar({
             >
               <Trash2 size={12} />
             </Button>,
+            g.id,
           ),
         )}
-        {section("all", groups.length ? "Other hosts" : "Hosts", <Server size={12} />, ungrouped)}
+
+        {/* A host that belongs to no folder is a host, not leftovers: it sits
+            at the top level. Dropping one here takes it out of its folder. */}
+        {ungrouped.length > 0 && (
+          <div
+            className={`mt-1 space-y-0.5 rounded-md ${
+              dragOver === "__root" ? "bg-[var(--accent)]/10 ring-1 ring-[var(--accent)]/40" : ""
+            }`}
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes("text/ambashell-host")) return;
+              e.preventDefault();
+              setDragOver("__root");
+            }}
+            onDragLeave={() => setDragOver((v) => (v === "__root" ? null : v))}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(null);
+              const host = hosts.find(
+                (h) => h.id === e.dataTransfer.getData("text/ambashell-host"),
+              );
+              if (host?.groupId) onMoveToGroup(host, null);
+            }}
+          >
+            {groups.length > 0 && (
+              <div className="px-1 pt-1 text-[11px] uppercase tracking-wide text-[var(--text-faint)]">
+                Hosts
+              </div>
+            )}
+            {ungrouped.map(row)}
+          </div>
+        )}
 
         {!hosts.length && (
           <p className="px-2 py-6 text-center text-[12px] leading-relaxed text-[var(--text-faint)]">

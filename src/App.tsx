@@ -281,6 +281,15 @@ export default function App() {
     [reloadHosts],
   );
 
+  const moveToGroup = useCallback(
+    (host: Host, groupId: string | null) => {
+      const next = { ...host, groupId };
+      setHosts((prev) => prev.map((h) => (h.id === host.id ? next : h)));
+      void api.saveHost(next).catch(() => reloadHosts());
+    },
+    [reloadHosts],
+  );
+
   const toggleFavorite = useCallback(
     (host: Host) => {
       const next = { ...host, favorite: !host.favorite };
@@ -433,6 +442,7 @@ export default function App() {
                   onNewHost={() => setEditing(emptyHost())}
                   onNewGroup={() => setNamingGroup(true)}
                   onDeleteGroup={removeGroup}
+                  onMoveToGroup={moveToGroup}
                 />
               </div>
             </aside>
