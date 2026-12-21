@@ -30,3 +30,19 @@ describe("native browser dialogs", () => {
     return tauriConfirm("Delete?").then((yes) => expect(yes).toBe(false));
   });
 });
+
+/** The key manager opens from inside the settings panel. Both are plain
+ *  siblings with the same stacking context, so the one rendered last paints on
+ *  top: the key manager must come after the settings panel, or it opens behind
+ *  it and the app looks frozen. */
+describe("modal order", () => {
+  it("renders the key manager after the settings panel", () => {
+    const app = sources["../App.tsx"];
+    expect(app, "App.tsx was not scanned").toBeTruthy();
+    const settings = app.indexOf("{showSettings && (");
+    const keys = app.indexOf("{showKeys && <KeyManager");
+    expect(settings, "settings panel not found").toBeGreaterThan(-1);
+    expect(keys, "key manager not found").toBeGreaterThan(-1);
+    expect(keys, "key manager renders before the settings panel").toBeGreaterThan(settings);
+  });
+});

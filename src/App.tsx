@@ -574,7 +574,6 @@ export default function App() {
           onManageKeys={() => setShowKeys(true)}
         />
       )}
-      {showKeys && <KeyManager onClose={() => setShowKeys(false)} onChanged={reloadHosts} />}
       {showSettings && (
         <SettingsPanel
           settings={settings}
@@ -585,6 +584,9 @@ export default function App() {
           onManageKeys={() => setShowKeys(true)}
         />
       )}
+      {/* After the settings panel: the key manager opens from inside it, and a
+          later sibling paints on top. Rendered first, it was hidden behind. */}
+      {showKeys && <KeyManager onClose={() => setShowKeys(false)} onChanged={reloadHosts} />}
       {namingGroup && (
         <NameDialog
           title="New group"
