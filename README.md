@@ -7,6 +7,23 @@ No accounts, no subscriptions, no telemetry.
 
 Built with Tauri 2, Rust, React and xterm.js. Not Electron.
 
+## Screenshots
+
+Captured on macOS against a real SSH server. The hosts are made up; the
+terminal output is genuine.
+
+| Hosts and folders | A session |
+| --- | --- |
+| ![Host list with folders, favorites and recents](docs/images/hosts.png) | ![An SSH session showing a real login banner and shell output](docs/images/terminal.png) |
+
+| Split panes | Command palette |
+| --- | --- |
+| ![One tab holding two independent SSH sessions side by side](docs/images/split-panes.png) | ![Quick connect palette listing hosts and commands](docs/images/command-palette.png) |
+
+| SSH keys | Settings |
+| --- | --- |
+| ![The key store, with keys discovered in ~/.ssh offered for adding](docs/images/ssh-keys.png) | ![Settings: theme, terminal colors, font, scrollback and shortcuts](docs/images/settings.png) |
+
 ## Features
 
 **SSH keys**
