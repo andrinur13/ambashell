@@ -125,38 +125,42 @@ export default function App() {
     );
   }, []);
 
+  // Focus follows a tab that was added here; a tab that goes away is handled by
+  // the effect below. Neither path carries a flag out of a state updater: React
+  // runs updaters during render, so a flag read straight after setTabs can still
+  // hold its initial value while a previous update is pending.
+  useEffect(() => {
+    if (!activeTabId || tabs.some((t) => t.id === activeTabId)) return;
+    setActiveTabId(tabs[tabs.length - 1]?.id ?? "");
+  }, [tabs, activeTabId]);
+
   const addPane = useCallback(
     (pane: Pane, mode: "tab" | "split") => {
+      // Which branch applies is decided out here, from the tab already derived
+      // from state, so each updater does one pure thing.
+      const target = mode === "split" ? activeTab : null;
+      if (target) {
+        setTabs((prev) =>
+          prev.map((t) => {
+            // Re-running must not append the same pane twice.
+            if (t.id !== target.id || t.panes.some((p) => p.id === pane.id)) return t;
+            return { ...t, panes: [...t.panes, pane], activePaneId: pane.id };
+          }),
+        );
+        return;
+      }
       // The tab id is minted here, not inside the updater. React invokes a
       // state updater twice in development to surface impure ones, and this
       // updater used to create a tab and schedule a focus change, so one
       // click produced several tabs and several PTYs.
       const tabId = newId();
-      let opened = false;
-
       setTabs((prev) => {
-        if (mode === "split" && prev.length) {
-          const idx = prev.findIndex((t) => t.id === activeTabId);
-          if (idx >= 0) {
-            // Re-running must not append the same pane twice.
-            if (prev[idx].panes.some((p) => p.id === pane.id)) return prev;
-            const next = [...prev];
-            next[idx] = {
-              ...next[idx],
-              panes: [...next[idx].panes, pane],
-              activePaneId: pane.id,
-            };
-            return next;
-          }
-        }
         if (prev.some((t) => t.id === tabId)) return prev;
-        opened = true;
         return [...prev, { id: tabId, panes: [pane], activePaneId: pane.id, split: "row" }];
       });
-
-      if (opened) setActiveTabId(tabId);
+      setActiveTabId(tabId);
     },
-    [activeTabId],
+    [activeTab],
   );
 
   const connect = useCallback(
@@ -218,20 +222,9 @@ export default function App() {
     patchPane(activePane.id, { sessionId: newId(), status: "connecting" });
   }, [activePane, patchPane]);
 
-  const closeTab = useCallback(
-    (tabId: string) => {
-      // Same rule as addPane: the updater only computes the next tabs, and
-      // the focus change happens outside it.
-      let fallback: string | null = null;
-      setTabs((prev) => {
-        const next = prev.filter((t) => t.id !== tabId);
-        if (tabId === activeTabId) fallback = next[next.length - 1]?.id ?? "";
-        return next;
-      });
-      if (fallback !== null) setActiveTabId(fallback);
-    },
-    [activeTabId],
-  );
+  const closeTab = useCallback((tabId: string) => {
+    setTabs((prev) => prev.filter((t) => t.id !== tabId));
+  }, []);
 
   const closePane = useCallback((tabId: string, paneId: string) => {
     setTabs((prev) =>

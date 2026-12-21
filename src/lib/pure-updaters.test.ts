@@ -42,6 +42,13 @@ describe("state updaters stay pure", () => {
     }
   });
 
+  it("does not carry a flag out of an updater", () => {
+    const app = sources["../App.tsx"];
+    // React runs updaters during render, so a variable assigned inside one and
+    // read straight after setTabs can still hold its initial value.
+    expect(app).not.toMatch(/let \w+(: [^=]+)? = (null|false);\s*\n\s*setTabs\(/);
+  });
+
   it("shows what the impure updater did", () => {
     let ids = 0;
     const newId = () => "t" + ++ids;
