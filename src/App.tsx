@@ -127,10 +127,19 @@ export default function App() {
 
   const addPane = useCallback(
     (pane: Pane, mode: "tab" | "split") => {
+      // The tab id is minted here, not inside the updater. React invokes a
+      // state updater twice in development to surface impure ones, and this
+      // updater used to create a tab and schedule a focus change, so one
+      // click produced several tabs and several PTYs.
+      const tabId = newId();
+      let opened = false;
+
       setTabs((prev) => {
         if (mode === "split" && prev.length) {
           const idx = prev.findIndex((t) => t.id === activeTabId);
           if (idx >= 0) {
+            // Re-running must not append the same pane twice.
+            if (prev[idx].panes.some((p) => p.id === pane.id)) return prev;
             const next = [...prev];
             next[idx] = {
               ...next[idx],
@@ -140,10 +149,12 @@ export default function App() {
             return next;
           }
         }
-        const tab: Tab = { id: newId(), panes: [pane], activePaneId: pane.id, split: "row" };
-        queueMicrotask(() => setActiveTabId(tab.id));
-        return [...prev, tab];
+        if (prev.some((t) => t.id === tabId)) return prev;
+        opened = true;
+        return [...prev, { id: tabId, panes: [pane], activePaneId: pane.id, split: "row" }];
       });
+
+      if (opened) setActiveTabId(tabId);
     },
     [activeTabId],
   );
@@ -209,14 +220,15 @@ export default function App() {
 
   const closeTab = useCallback(
     (tabId: string) => {
+      // Same rule as addPane: the updater only computes the next tabs, and
+      // the focus change happens outside it.
+      let fallback: string | null = null;
       setTabs((prev) => {
         const next = prev.filter((t) => t.id !== tabId);
-        if (tabId === activeTabId) {
-          const fallback = next[next.length - 1]?.id ?? "";
-          queueMicrotask(() => setActiveTabId(fallback));
-        }
+        if (tabId === activeTabId) fallback = next[next.length - 1]?.id ?? "";
         return next;
       });
+      if (fallback !== null) setActiveTabId(fallback);
     },
     [activeTabId],
   );
